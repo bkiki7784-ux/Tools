@@ -52,7 +52,8 @@
     if(!event) return "";
     const metrics=Core.trackerPerformanceMetrics(event);
     const value=number=>number===null?"—":number.toFixed(1);
-    return '<div class="gti-tracker-status">Последний репорт · этапы, мс: ReplayKit→OCR '+value(metrics.frameToOCRMs)+
+    return '<div class="gti-tracker-status">Последний репорт · этапы, мс: OCR интервал '+value(metrics.ocrSamplingIntervalMs)+
+      ' · кадр→OCR '+value(metrics.frameToOCRMs)+
       ' · OCR '+value(metrics.ocrMs)+' · OCR→Parser '+value(metrics.ocrToParserMs)+
       ' · Parser '+value(metrics.parserMs)+' · стабилизация '+value(metrics.stabilityMs)+
       ' · Parser→Queue '+value(metrics.parserToQueueMs)+' · App Group write '+value(metrics.appGroupWriteMs)+

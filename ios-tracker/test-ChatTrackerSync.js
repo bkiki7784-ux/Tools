@@ -37,6 +37,7 @@ assert.match(keyboard, /trackerVersionBeforeRead == trackerVersion/);
 assert.match(keyboard, /if var decodedReport = self\.trackerReport \{\s*self\.selectedCategory = "tracker"/,
   "a newly received native report must open its keyboard tab without an app refresh");
 assert.match(broadcast, /ocrStartedAtMs/);
+assert.match(broadcast, /ocrSamplingIntervalMs/);
 assert.match(broadcast, /parserCompletedAtMs/);
 assert.match(broadcast, /appGroupWriteDurationMs/);
 assert.match(broadcast, /gtiTrackerPerformanceEvents/);

@@ -244,6 +244,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         guard defaults.bool(forKey: "gtiTrackerEnabled") else { return }
         let now = Date().timeIntervalSince1970
         let frameReceivedAtMs = now * 1000
+        let previousOCRAt = lastOCRAt
         guard now - lastOCRAt >= 0.30 else { return }
         lastOCRAt = now
         frameCount += 1
@@ -283,6 +284,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 lineConfidences: lineConfidences,
                 stageTiming: [
                     "replayKitReceivedAtMs": frameReceivedAtMs,
+                    "ocrSamplingIntervalMs": previousOCRAt > 0 ? (now - previousOCRAt) * 1000 : 0,
                     "ocrStartedAtMs": ocrStartedAtMs,
                     "ocrCompletedAtMs": ocrCompletedAtMs,
                     "ocrDurationMs": ocrDurationMs
@@ -495,7 +497,6 @@ final class SampleHandler: RPBroadcastSampleHandler {
         var newReports: [[String: Any]] = []
         var performanceReports: [[String: Any]] = []
         var queueChanged = false
-        let queuedAtMs = Date().timeIntervalSince1970 * 1000
         for report in parsedReports {
             let id = report["id"] as? String ?? ""
             let nickname = report["nickname"] as? String ?? ""
@@ -526,7 +527,6 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 queue[existingIndex]["performanceID"] = queue[existingIndex]["performanceID"] as? String ?? UUID().uuidString
                 var timing = queue[existingIndex]["timing"] as? [String: Double] ?? [:]
                 timing.merge(report["timing"] as? [String: Double] ?? [:]) { _, new in new }
-                timing["queuedAtMs"] = queuedAtMs
                 queue[existingIndex]["timing"] = timing
                 knownHashes.insert(hash)
                 queueChanged = true
@@ -539,13 +539,24 @@ final class SampleHandler: RPBroadcastSampleHandler {
             var item = report
             item["status"] = "unanswered"
             item["performanceID"] = UUID().uuidString
-            var timing = item["timing"] as? [String: Double] ?? [:]
-            timing["queuedAtMs"] = queuedAtMs
-            item["timing"] = timing
             queue.append(item)
             newReports.append(item)
             performanceReports.append(item)
             queueChanged = true
+        }
+        let queuedAtMs = Date().timeIntervalSince1970 * 1000
+        for index in performanceReports.indices {
+            var report = performanceReports[index]
+            var timing = report["timing"] as? [String: Double] ?? [:]
+            timing["queuedAtMs"] = queuedAtMs
+            report["timing"] = timing
+            performanceReports[index] = report
+            if let performanceID = report["performanceID"] as? String,
+               let queueIndex = queue.firstIndex(where: {
+                   ($0["performanceID"] as? String) == performanceID
+               }) {
+                queue[queueIndex]["timing"] = timing
+            }
         }
 
         if queueChanged {

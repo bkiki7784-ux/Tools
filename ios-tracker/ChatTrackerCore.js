@@ -267,6 +267,7 @@ function trackerPerformanceMetrics(event) {
   };
   return {
     frameToOCRMs: elapsed("replayKitReceivedAtMs", "ocrStartedAtMs"),
+    ocrSamplingIntervalMs: duration("ocrSamplingIntervalMs"),
     ocrMs: elapsed("ocrStartedAtMs", "ocrCompletedAtMs"),
     ocrToParserMs: elapsed("ocrCompletedAtMs", "parserStartedAtMs"),
     parserMs: elapsed("parserStartedAtMs", "parserCompletedAtMs"),

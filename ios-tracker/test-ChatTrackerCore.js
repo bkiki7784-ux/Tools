@@ -225,14 +225,14 @@ assert.equal(badOCR.accepted, false);
 assert.deepEqual(
   core.trackerPerformanceMetrics({
     timing: {
-      replayKitReceivedAtMs: 1000, ocrStartedAtMs: 1002, ocrCompletedAtMs: 1032,
+      replayKitReceivedAtMs: 1000, ocrSamplingIntervalMs: 300, ocrStartedAtMs: 1002, ocrCompletedAtMs: 1032,
       parserStartedAtMs: 1033, parserCompletedAtMs: 1035, firstSeenAtMs: 1000,
       queuedAtMs: 1600, appGroupWriteDurationMs: 1.5, appGroupCommittedAtMs: 1602,
       keyboardReceivedAtMs: 1640, keyboardDisplayedAtMs: 1648
     }
   }),
   {
-    frameToOCRMs: 2, ocrMs: 30, ocrToParserMs: 1, parserMs: 2,
+    frameToOCRMs: 2, ocrSamplingIntervalMs: 300, ocrMs: 30, ocrToParserMs: 1, parserMs: 2,
     stabilityMs: 600, parserToQueueMs: 565, appGroupWriteMs: 1.5,
     appGroupToKeyboardMs: 38, keyboardDisplayMs: 8, endToEndMs: 648
   },
