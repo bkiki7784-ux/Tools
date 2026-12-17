@@ -7,7 +7,7 @@
 function parseReportTexts(text) {
   const source = String(text || "");
   const lines = source.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  const legacyPattern = /\[\s*🟢?\s*вы не ответили на репорт\s*\]\s*[:：-]\s*\[\s*([\p{L}\p{N}_.-]{1,32})\s*\]\s*\[\s*(\d{1,12})\s*\]\s*[:：-]\s*\[\s*([^\]]+)\s*\]/giu;
+  const legacyPattern = /\[\s*🟢?\s*вы не ответили на репорт\s*\]\s*[:：-]\s*\[\s*([\p{L}\p{N}_.-]{1,32})\s*\]\s*\[\s*(\d{1,12})\s*\]\s*[:：-]\s*\[(.+)\]\s*$/gimu;
   const fullLine = /^([\p{L}\p{N}_.-]{1,32})\s*\[\s*(\d{1,12})\s*\]\s*[:：;]\s*(.+)$/u;
   const headerOnly = /^([\p{L}\p{N}_.-]{1,32})\s*\[\s*(\d{1,12})\s*\]\s*[:：;]?$/u;
   const found = [];
@@ -61,10 +61,18 @@ function normalizeText(value) {
     .trim();
 }
 
+function normalizeNickname(value) {
+  return String(value || "")
+    .normalize("NFKC")
+    .toLocaleLowerCase("ru")
+    .replace(/ё/g, "е")
+    .trim();
+}
+
 function reportHash(report) {
   const input = [
     String(report?.id || "").trim(),
-    normalizeText(report?.nickname),
+    normalizeNickname(report?.nickname),
     normalizeText(report?.text)
   ].join("|");
   let hash = 2166136261;
@@ -78,9 +86,20 @@ function reportHash(report) {
 function reportFingerprint(report) {
   return [
     String(report?.id || "").trim(),
-    normalizeText(report?.nickname),
+    normalizeNickname(report?.nickname),
     normalizeText(report?.text)
   ].join("|");
+}
+
+function reportIdentity(report) {
+  return [
+    String(report?.id || "").trim(),
+    normalizeNickname(report?.nickname)
+  ].join("|");
+}
+
+function isPrefixCompatible(left, right) {
+  return left === right || left.startsWith(right) || right.startsWith(left);
 }
 
 function createReportQueue(reports = []) {
@@ -107,13 +126,33 @@ function enqueueReport(queue, report) {
     return { queue: createReportQueue(queue), added: false, reason: "empty-text" };
   }
   const normalized = createReportQueue(queue);
+  const identity = reportIdentity(report);
+  const incomingText = normalizeText(report.text);
+  const existingIndex = normalized.findIndex(item =>
+    reportIdentity(item) === identity &&
+    isPrefixCompatible(normalizeText(item.text), incomingText)
+  );
+  if (existingIndex >= 0) {
+    const existing = normalized[existingIndex];
+    if (existing.status === "answered" || incomingText.length <= normalizeText(existing.text).length) {
+      return { queue: normalized, added: false, updated: false, reason: "duplicate" };
+    }
+    normalized[existingIndex] = {
+      ...existing,
+      ...report,
+      status: existing.status,
+      createdAt: existing.createdAt,
+      skippedAt: existing.skippedAt
+    };
+    return { queue: createReportQueue(normalized), added: false, updated: true, reason: "updated" };
+  }
   const fingerprint = reportFingerprint(report);
   if (normalized.some(item => reportFingerprint(item) === fingerprint)) {
-    return { queue: normalized, added: false, reason: "duplicate" };
+    return { queue: normalized, added: false, updated: false, reason: "duplicate" };
   }
   normalized.push({ ...report, status: "unanswered", createdAt: Number(report.createdAt) || Date.now() });
   normalized.sort((a, b) => Number(Boolean(a.skippedAt)) - Number(Boolean(b.skippedAt)) || Number(a.createdAt) - Number(b.createdAt));
-  return { queue: normalized, added: true, reason: "added" };
+  return { queue: normalized, added: true, updated: false, reason: "added" };
 }
 
 function currentUnanswered(queue) {
@@ -142,11 +181,11 @@ function confirmReportAnswer(queue, evidence) {
   const normalized = createReportQueue(queue);
   if (!evidence || evidence.confident !== true) return { queue: normalized, confirmed: false, reason: "uncertain-evidence" };
   const id = String(evidence.reportId || "");
-  const targetNick = normalizeText(evidence.playerNickname);
+  const targetNick = normalizeNickname(evidence.playerNickname);
   const index = normalized.findIndex(item =>
     item.status === "unanswered" &&
-    (id ? String(item.id) === id : normalizeText(item.nickname) === targetNick) &&
-    (!targetNick || normalizeText(item.nickname) === targetNick) &&
+    (id ? String(item.id) === id : normalizeNickname(item.nickname) === targetNick) &&
+    (!targetNick || normalizeNickname(item.nickname) === targetNick) &&
     Number(evidence.timestamp) >= Number(item.createdAt)
   );
   if (index < 0) return { queue: normalized, confirmed: false, reason: "no-matching-report" };
@@ -215,7 +254,7 @@ function classifyOCRConfidence(fields, sensitivity = "high") {
 }
 
 if (typeof window !== "undefined") window.ChatTrackerCore = {
-  parseReportText, parseReportTexts, normalizeText, reportFingerprint, reportHash, createReportQueue, enqueueReport,
+  parseReportText, parseReportTexts, normalizeText, normalizeNickname, reportIdentity, reportFingerprint, reportHash, createReportQueue, enqueueReport,
   currentUnanswered, skipVisibleReport, confirmReportAnswer,
   localDayKey, createDailyStats, updateDailyStats, upsertSevenDayHistory,
   classifyOCRConfidence
@@ -223,7 +262,7 @@ if (typeof window !== "undefined") window.ChatTrackerCore = {
 
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
-    parseReportText, parseReportTexts, normalizeText, reportFingerprint, reportHash, createReportQueue, enqueueReport,
+    parseReportText, parseReportTexts, normalizeText, normalizeNickname, reportIdentity, reportFingerprint, reportHash, createReportQueue, enqueueReport,
     currentUnanswered, skipVisibleReport, confirmReportAnswer,
     localDayKey, createDailyStats, updateDailyStats, upsertSevenDayHistory,
     classifyOCRConfidence

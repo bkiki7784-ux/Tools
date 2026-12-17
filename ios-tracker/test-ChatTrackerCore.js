@@ -14,6 +14,20 @@ assert.deepEqual(
   { nickname: "Ivan_Ivanov", id: "512", text: "Помогите, пожалуйста! Меня убили без причины." },
   "Grand Mobile report feed Nickname[ID] : text format must be detected"
 );
+const nicknameCases = [
+  ["Ivan_Ivanov", "512"],
+  ["Alex.Pro", "123"],
+  ["Player-777", "456"],
+  ["Максим_123", "789"],
+  ["Test_User99", "1001"]
+];
+for (const [nickname, id] of nicknameCases) {
+  assert.deepEqual(
+    core.parseReportText(`${nickname}[${id}]: Ник должен сохраниться полностью`),
+    { nickname, id, text: "Ник должен сохраниться полностью" },
+    `the full Unicode nickname ${nickname} must be preserved`
+  );
+}
 assert.deepEqual(
   core.parseReportText("обычный текст без ID\nPlayer_Two[524] : Застрял в текстурах"),
   { nickname: "Player_Two", id: "524", text: "Застрял в текстурах" },
@@ -57,12 +71,23 @@ assert.deepEqual(
   ],
   "five consecutive reports, unusual nicknames and multiline OCR bodies must retain order and text"
 );
-const longText = "Помогите, пожалуйста! ".repeat(45).trim();
+const longText = "Помогите, пожалуйста! ".repeat(55).trim();
+assert.ok(longText.length > 1000);
 assert.deepEqual(
   core.parseReportText(`Long.Player-9[306]: ${longText}`),
   { nickname: "Long.Player-9", id: "306", text: longText },
   "long report text must not be truncated at the parser's old 500-character limit"
 );
+assert.deepEqual(
+  core.parseReportText(`[🟢 вы не ответили на репорт] : [Ivan_Ivanov] [307] : [${longText}]`),
+  { nickname: "Ivan_Ivanov", id: "307", text: longText },
+  "long legacy report text must not be truncated"
+);
+const multilineBody = "Первая строка\nВторая строка\nТретья строка";
+const multilineReport = core.parseReportText("Максим_123[789]: Первая строка\nВторая строка\nТретья строка");
+assert.deepEqual(multilineReport, { nickname: "Максим_123", id: "789", text: multilineBody });
+assert.deepEqual(JSON.parse(JSON.stringify(multilineReport)), multilineReport,
+  "multiline text must survive App Group JSON serialization without loss");
 assert.deepEqual(
   core.parseReportTexts("One[301]: Первое\nTwo[302]: Второе").map(report => report.id),
   ["301", "302"],
@@ -97,6 +122,33 @@ assert.equal(core.currentUnanswered(result.queue).id, "523", "oldest report must
 const duplicate = core.enqueueReport(result.queue, first);
 assert.equal(duplicate.added, false);
 assert.equal(duplicate.reason, "duplicate");
+const fragment = { id: "800", nickname: "Alex.Pro", text: "Помогите", createdAt: 800 };
+const complete = { ...fragment, text: "Помогите, пожалуйста! Я застрял в текстурах.", createdAt: 801 };
+const firstFragment = core.enqueueReport([], fragment);
+const completedFragment = core.enqueueReport(firstFragment.queue, complete);
+assert.equal(completedFragment.added, false);
+assert.equal(completedFragment.updated, true, "an OCR text refinement must update the original queued report");
+assert.equal(completedFragment.queue.length, 1, "an OCR text refinement must not create another queue item");
+assert.equal(completedFragment.queue[0].createdAt, 800, "OCR refinement must preserve original arrival order");
+assert.equal(completedFragment.queue[0].text, complete.text);
+const nicknameCollision = core.enqueueReport(
+  core.enqueueReport([], { id: "801", nickname: "Alex.Pro", text: "first" }).queue,
+  { id: "801", nickname: "Alex-Pro", text: "second" }
+);
+assert.equal(nicknameCollision.queue.length, 2, "distinct allowed nickname punctuation must not be normalized away");
+const sameIDNickQueue = core.createReportQueue([
+  { id: "802", nickname: "Alex.Pro", text: "Первое обращение", createdAt: 1 },
+  { id: "802", nickname: "Alex-Pro", text: "Второе обращение", createdAt: 2 }
+]);
+const exactNickAnswer = core.confirmReportAnswer(sameIDNickQueue, {
+  confident: true, reportId: "802", playerNickname: "Alex.Pro",
+  timestamp: 3, kind: "manual-confirmation"
+});
+assert.equal(exactNickAnswer.queue.find(item => item.nickname === "Alex.Pro").status, "answered");
+assert.equal(exactNickAnswer.queue.find(item => item.nickname === "Alex-Pro").status, "unanswered");
+const appGroupRoundTrip = JSON.parse(JSON.stringify(completedFragment.queue[0]));
+assert.equal(appGroupRoundTrip.nickname, "Alex.Pro", "App Group JSON round-trip must preserve original nickname spelling");
+assert.equal(appGroupRoundTrip.text, complete.text, "App Group JSON round-trip must preserve complete report text");
 const repeatedFrames = core.enqueueReport(
   core.enqueueReport([], first).queue,
   { ...first, createdAt: 3000 }

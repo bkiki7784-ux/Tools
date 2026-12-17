@@ -25,7 +25,7 @@
   function dayNow() { return Core.localDayKey(Date.now()); }
   function sameReportVersion(left,right) {
     if(String(left?.id||"")!==String(right?.id||"") ||
-       Core.normalizeText(left?.nickname)!==Core.normalizeText(right?.nickname)) return false;
+       Core.normalizeNickname(left?.nickname)!==Core.normalizeNickname(right?.nickname)) return false;
     const a=Core.normalizeText(left?.text), b=Core.normalizeText(right?.text);
     return Boolean(a&&b&&(a===b||a.startsWith(b)||b.startsWith(a)));
   }

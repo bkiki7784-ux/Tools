@@ -14,6 +14,7 @@ const keyboard = read("ios-keyboard/KeyboardViewController.swift");
 const broadcast = read("ios-broadcast/SampleHandler.swift");
 const nativePlugin = read("ios-native/SharedCommandsPlugin.swift");
 const runtime = read("ios-tracker/ChatTrackerRuntime.js");
+const core = read("ios-tracker/ChatTrackerCore.js");
 for (const [name, source] of [
   ["keyboard", keyboard],
   ["ReplayKit", broadcast],
@@ -32,5 +33,16 @@ assert.match(nativePlugin, /Tracker queue was not confirmed in the shared App Gr
 assert.match(nativePlugin, /keyboardTrackerAckVersion/);
 assert.match(runtime, /keyboardTrackerAckVersion/);
 assert.match(runtime, /Клавиатура подтвердила получение репорта/);
+assert.match(keyboard, /trackerVersionBeforeRead == trackerVersion/);
+assert.match(keyboard, /details\.numberOfLines = 0/);
+assert.match(keyboard, /return ""\s*\n\s*\}/);
+assert.match(keyboard, /"text": text/);
+assert.match(keyboard, /"id": String\(numericID\), "nickname": nickname, "text": text/);
+assert.ok(keyboard.includes('details.text = "[🟢 НЕОТВЕЧЕННЫЙ РЕПОРТ]\\n\\(nickname) · ID: \\(playerID)\\n\\(reportText)"'));
+assert.match(broadcast, /reportIdentity\(id: id, nickname: nickname\)/);
+assert.match(broadcast, /(.+)\\\\\]\\\\s\*\$/);
+assert.doesNotMatch(broadcast, /\.\{1,500\}/);
+assert.match(core, /function normalizeNickname/);
+assert.match(nativePlugin, /normalizedNickname = nickname\.precomposedStringWithCompatibilityMapping/);
 
 console.log("Chat Tracker App Group source contract passed.");

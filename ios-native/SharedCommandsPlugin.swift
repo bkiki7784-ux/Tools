@@ -246,19 +246,22 @@ public class SharedCommandsPlugin: CAPPlugin, CAPBridgedPlugin {
             let cleaned = compatible.replacingOccurrences(of: "[^\\p{L}\\p{N}_]+", with: " ", options: .regularExpression)
             return cleaned.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         }
-        let source = "\(id.trimmingCharacters(in: .whitespacesAndNewlines))|\(normalize(nickname))|\(normalize(text))"
+        let normalizedNickname = nickname.precomposedStringWithCompatibilityMapping
+            .lowercased()
+            .replacingOccurrences(of: "ё", with: "е")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let source = "\(id.trimmingCharacters(in: .whitespacesAndNewlines))|\(normalizedNickname)|\(normalize(text))"
         var hash: UInt32 = 2166136261
         for byte in source.utf8 { hash ^= UInt32(byte); hash = hash &* 16777619 }
         return String(format: "%08x", hash)
     }
 
     private func trackerReportIdentity(id: String, nickname: String) -> String {
-        func normalize(_ value: String) -> String {
-            let compatible = value.precomposedStringWithCompatibilityMapping.lowercased().replacingOccurrences(of: "ё", with: "е")
-            let cleaned = compatible.replacingOccurrences(of: "[^\\p{L}\\p{N}_]+", with: " ", options: .regularExpression)
-            return cleaned.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-        }
-        return "\(id.trimmingCharacters(in: .whitespacesAndNewlines))|\(normalize(nickname))"
+        let normalizedNickname = nickname.precomposedStringWithCompatibilityMapping
+            .lowercased()
+            .replacingOccurrences(of: "ё", with: "е")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return "\(id.trimmingCharacters(in: .whitespacesAndNewlines))|\(normalizedNickname)"
     }
 
     private func trackerReportBodiesMatch(_ left: String, _ right: String) -> Bool {

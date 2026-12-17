@@ -151,6 +151,7 @@ final class KeyboardViewController: UIInputViewController {
             let height = defaults.integer(forKey: "keyboardHeight")
             let storedLevel = defaults.integer(forKey: "adminLevel")
             let normalizedLevel = min(max(storedLevel == 0 ? 1 : storedLevel, 1), 5)
+            let trackerVersionBeforeRead = defaults.string(forKey: "trackerSyncVersion") ?? ""
             let report = self.latestTrackerReportPayload(from: defaults)
             let trackerVersion = defaults.string(forKey: "trackerSyncVersion") ?? ""
             let videoRecordingEnabled = defaults.bool(forKey: "gtiVideoRecordingEnabled")
@@ -227,6 +228,7 @@ final class KeyboardViewController: UIInputViewController {
                         ($0["skippedAt"] as? Double ?? 0) <= 0
                 }
             if (!hasPendingTrackerReport || self.trackerReport != nil),
+               trackerVersionBeforeRead == trackerVersion,
                !trackerVersion.isEmpty,
                defaults.string(forKey: "keyboardTrackerAckVersion") != trackerVersion {
                 defaults.set(trackerVersion, forKey: "keyboardTrackerAckVersion")
@@ -290,9 +292,7 @@ final class KeyboardViewController: UIInputViewController {
                let json = String(data: data, encoding: .utf8) {
                 return json
             }
-            // The app may already have mirrored the active report while the
-            // native queue is temporarily empty or has not been hydrated yet.
-            // Do not let an empty-but-present queue mask that shared payload.
+            return ""
         }
 
         let active = defaults.string(forKey: "gtiTrackerActiveReport") ?? ""
@@ -408,7 +408,11 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func trackerIdentity(id: String, nickname: String) -> String {
-        return "\(id.trimmingCharacters(in: .whitespacesAndNewlines))|\(trackerNormalize(nickname))"
+        let normalizedNickname = nickname.precomposedStringWithCompatibilityMapping
+            .lowercased()
+            .replacingOccurrences(of: "ё", with: "е")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        return "\(id.trimmingCharacters(in: .whitespacesAndNewlines))|\(normalizedNickname)"
     }
 
     private func trackerBodiesMatch(_ left: String, _ right: String) -> Bool {

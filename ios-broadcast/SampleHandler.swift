@@ -315,7 +315,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
 
         let legacyPattern = try? NSRegularExpression(
-            pattern: "\\[\\s*🟢?\\s*вы не ответили на репорт\\s*\\]\\s*[:：-]\\s*\\[\\s*([\\p{L}\\p{N}_.-]{1,32})\\s*\\]\\s*\\[\\s*(\\d{1,12})\\s*\\]\\s*[:：;-]\\s*\\[\\s*(.{1,500}?)\\s*\\]",
+            pattern: "\\[\\s*🟢?\\s*вы не ответили на репорт\\s*\\]\\s*[:：-]\\s*\\[\\s*([\\p{L}\\p{N}_.-]{1,32})\\s*\\]\\s*\\[\\s*(\\d{1,12})\\s*\\]\\s*[:：;-]\\s*\\[(.+)\\]\\s*$",
             options: [.caseInsensitive]
         )
         let reportLinePattern = try? NSRegularExpression(
@@ -391,24 +391,25 @@ final class SampleHandler: RPBroadcastSampleHandler {
         // Vision can expose a report line progressively (e.g. "пом" -> "помогите, нужна помощь").
         // Do not publish the first fragment. Wait until the same full body is stable across
         // multiple OCR frames and has not changed for at least 0.75 seconds.
-        let candidateKeys = Set(parsedReports.map {
-            reportHash(
-                id: $0["id"] as? String ?? "",
-                nickname: $0["nickname"] as? String ?? "",
-                text: $0["text"] as? String ?? ""
-            )
-        })
+        var candidateOccurrences: [String: Int] = [:]
+        let stabilityKeys = parsedReports.map { report -> String in
+            let identity = reportIdentity(id: report["id"] as? String ?? "", nickname: report["nickname"] as? String ?? "")
+            let occurrence = candidateOccurrences[identity, default: 0]
+            candidateOccurrences[identity] = occurrence + 1
+            return "\(identity)|\(occurrence)"
+        }
+        let candidateKeys = Set(stabilityKeys)
         for key in Array(reportStability.keys) where !candidateKeys.contains(key) {
             if let candidate = reportStability[key], capturedAt - candidate.stableSince > 3.0 {
                 reportStability.removeValue(forKey: key)
             }
         }
         var stableReports: [[String: Any]] = []
-        for report in parsedReports {
+        for (reportIndex, report) in parsedReports.enumerated() {
             let id = report["id"] as? String ?? ""
             let nickname = report["nickname"] as? String ?? ""
             let body = (report["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let key = reportHash(id: id, nickname: nickname, text: body)
+            let key = stabilityKeys[reportIndex]
             if let previous = reportStability[key] {
                 // OCR text may grow while Vision finishes reading the same line.
                 // Keep the longest prefix-compatible version instead of resetting
@@ -451,8 +452,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
             let hash = reportHash(id: id, nickname: nickname, text: body)
             let answeredPrefixMatch = queue.contains { item in
                 guard (item["status"] as? String) == "answered",
-                      (item["id"] as? String) == id,
-                      (item["nickname"] as? String ?? "").caseInsensitiveCompare(nickname) == .orderedSame else {
+                      reportIdentity(id: item["id"] as? String ?? "", nickname: item["nickname"] as? String ?? "") ==
+                        reportIdentity(id: id, nickname: nickname) else {
                     return false
                 }
                 let previousBody = (item["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -465,8 +466,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
             if let existingIndex = queue.firstIndex(where: { item in
                 let oldText = (item["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
                 return (item["status"] as? String ?? "unanswered") == "unanswered" &&
-                    (item["id"] as? String ?? "") == id &&
-                    (item["nickname"] as? String ?? "").caseInsensitiveCompare(nickname) == .orderedSame &&
+                    reportIdentity(id: item["id"] as? String ?? "", nickname: item["nickname"] as? String ?? "") ==
+                        reportIdentity(id: id, nickname: nickname) &&
                     body.count > oldText.count && body.hasPrefix(oldText)
             }) {
                 queue[existingIndex]["text"] = body
@@ -535,6 +536,17 @@ final class SampleHandler: RPBroadcastSampleHandler {
         defaults.set(recent, forKey: "gtiTrackerNotifiedReports")
     }
 
+    private func normalizeNickname(_ value: String) -> String {
+        value.precomposedStringWithCompatibilityMapping
+            .lowercased()
+            .replacingOccurrences(of: "ё", with: "е")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func reportIdentity(id: String, nickname: String) -> String {
+        "\(id.trimmingCharacters(in: .whitespacesAndNewlines))|\(normalizeNickname(nickname))"
+    }
+
     private func reportHash(id: String, nickname: String, text: String) -> String {
         func normalize(_ value: String) -> String {
             let compatible = value.precomposedStringWithCompatibilityMapping
@@ -544,7 +556,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             let cleaned = compatible.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
             return cleaned.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         }
-        let source = "\(id.trimmingCharacters(in: .whitespacesAndNewlines))|\(normalize(nickname))|\(normalize(text))"
+        let source = "\(id.trimmingCharacters(in: .whitespacesAndNewlines))|\(normalizeNickname(nickname))|\(normalize(text))"
         var hash: UInt32 = 2166136261
         for byte in source.utf8 {
             hash ^= UInt32(byte)
