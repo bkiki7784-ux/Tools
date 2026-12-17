@@ -34,6 +34,8 @@ assert.match(nativePlugin, /keyboardTrackerAckVersion/);
 assert.match(runtime, /keyboardTrackerAckVersion/);
 assert.match(runtime, /Клавиатура подтвердила получение репорта/);
 assert.match(keyboard, /trackerVersionBeforeRead == trackerVersion/);
+assert.match(keyboard, /if self\.trackerReport != nil \{\s*self\.selectedCategory = "tracker"\s*\}/,
+  "a newly received native report must open its keyboard tab without an app refresh");
 assert.match(keyboard, /details\.numberOfLines = 0/);
 assert.match(keyboard, /return ""\s*\n\s*\}/);
 assert.match(keyboard, /"text": text/);

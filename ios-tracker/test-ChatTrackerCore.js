@@ -14,6 +14,11 @@ assert.deepEqual(
   { nickname: "Ivan_Ivanov", id: "512", text: "Помогите, пожалуйста! Меня убили без причины." },
   "Grand Mobile report feed Nickname[ID] : text format must be detected"
 );
+assert.deepEqual(
+  core.parseReportText("Максим_Test-123[512]: Меня убили без причины, прошу разобраться!"),
+  { nickname: "Максим_Test-123", id: "512", text: "Меня убили без причины, прошу разобраться!" },
+  "the reported Grand Mobile nickname and body must survive parsing unchanged"
+);
 const nicknameCases = [
   ["Ivan_Ivanov", "512"],
   ["Alex.Pro", "123"],

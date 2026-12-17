@@ -218,6 +218,9 @@ final class KeyboardViewController: UIInputViewController {
             if reportChanged {
                 self.lastTrackerReport = report
                 self.trackerReport = self.decodeTrackerReport(report)
+                if self.trackerReport != nil {
+                    self.selectedCategory = "tracker"
+                }
             }
 
             // Acknowledge only after this keyboard instance has read the
