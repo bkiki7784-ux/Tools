@@ -28,7 +28,7 @@ const OWNER_ID = process.env.BOT_OWNER_ID || "1424314972795830282";
 const DATA_DIR = process.env.BOT_DATA_DIR || path.join(__dirname, "data");
 const CONFIG_FILE = path.join(DATA_DIR, "config.json");
 const PENDING_FILE = path.join(DATA_DIR, "pending.json");
-const GITHUB_REPO = process.env.GITHUB_REPOSITORY || "tengiskhaloyan4-dev/GTIphoneXTools";
+const GITHUB_REPO = process.env.GITHUB_REPOSITORY || "bkiki7784-ux/Tools";
 const RELEASE_POLL_MS = 90_000;
 
 if (!TOKEN || !CLIENT_ID) {
@@ -355,7 +355,7 @@ client.on("interactionCreate", async interaction => {
         version: "ТЕСТ-132",
         createdAt: new Date().toISOString(),
         changelog: "• Проверка оформления объявления\n• Проверка отображения версии и даты\n• Проверка ссылки на загрузку",
-        downloadUrl: "https://github.com/tengiskhaloyan4-dev/GTIphoneXTools/releases",
+        downloadUrl: "https://github.com/bkiki7784-ux/Tools/releases",
         notifyEveryone: false
       };
       await interaction.reply({

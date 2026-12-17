@@ -66,7 +66,10 @@ final class SampleHandler: RPBroadcastSampleHandler {
         defaults.set([], forKey: "gtiBroadcastOCRHistory")
         let existingQueue = defaults.array(forKey: "gtiTrackerNativeQueue") as? [[String: Any]] ?? []
         let pendingQueue = existingQueue
-            .filter { ($0["status"] as? String ?? "unanswered") == "unanswered" }
+            .filter {
+                ($0["status"] as? String ?? "unanswered") == "unanswered" &&
+                    ($0["skippedAt"] as? Double ?? 0) <= 0
+            }
             .sorted {
                 let leftSkipped = ($0["skippedAt"] as? Double) ?? 0
                 let rightSkipped = ($1["skippedAt"] as? Double) ?? 0
@@ -316,13 +319,19 @@ final class SampleHandler: RPBroadcastSampleHandler {
             options: [.caseInsensitive]
         )
         let reportLinePattern = try? NSRegularExpression(
-            pattern: "^\\s*([\\p{L}\\p{N}_.-]{1,32})\\s*\\[\\s*(\\d{1,12})\\s*\\]\\s*[:：;]\\s*(.{1,500})\\s*$",
+            pattern: "^\\s*([\\p{L}\\p{N}_.-]{1,32})\\s*\\[\\s*(\\d{1,12})\\s*\\]\\s*[:：;]\\s*(.+)\\s*$",
             options: [.caseInsensitive]
         )
         let headerOnlyPattern = try? NSRegularExpression(
             pattern: "^\\s*([\\p{L}\\p{N}_.-]{1,32})\\s*\\[\\s*(\\d{1,12})\\s*\\]\\s*[:：;]?\\s*$",
             options: [.caseInsensitive]
         )
+        let isReportHeader: (String) -> Bool = { candidate in
+            let candidateRange = NSRange(candidate.startIndex..<candidate.endIndex, in: candidate)
+            return legacyPattern?.firstMatch(in: candidate, range: candidateRange) != nil ||
+                reportLinePattern?.firstMatch(in: candidate, range: candidateRange) != nil ||
+                headerOnlyPattern?.firstMatch(in: candidate, range: candidateRange) != nil
+        }
 
         var parsedReports: [[String: Any]] = []
         var index = 0
@@ -357,6 +366,16 @@ final class SampleHandler: RPBroadcastSampleHandler {
                     index += 1
                 }
             }
+            if !body.isEmpty {
+                var continuation: [String] = []
+                while index < lineEntries.count, !isReportHeader(lineEntries[index].text) {
+                    continuation.append(lineEntries[index].text)
+                    index += 1
+                }
+                if !continuation.isEmpty {
+                    body += "\n" + continuation.joined(separator: "\n")
+                }
+            }
             guard !nickname.isEmpty, let numericPlayerID = Int(playerID), numericPlayerID > 0,
                   !body.isEmpty else { continue }
             parsedReports.append([
@@ -373,7 +392,11 @@ final class SampleHandler: RPBroadcastSampleHandler {
         // Do not publish the first fragment. Wait until the same full body is stable across
         // multiple OCR frames and has not changed for at least 0.75 seconds.
         let candidateKeys = Set(parsedReports.map {
-            "\(($0["id"] as? String ?? ""))|\(($0["nickname"] as? String ?? "").lowercased())"
+            reportHash(
+                id: $0["id"] as? String ?? "",
+                nickname: $0["nickname"] as? String ?? "",
+                text: $0["text"] as? String ?? ""
+            )
         })
         for key in Array(reportStability.keys) where !candidateKeys.contains(key) {
             if let candidate = reportStability[key], capturedAt - candidate.stableSince > 3.0 {
@@ -385,7 +408,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
             let id = report["id"] as? String ?? ""
             let nickname = report["nickname"] as? String ?? ""
             let body = (report["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            let key = "\(id)|\(nickname.lowercased())"
+            let key = reportHash(id: id, nickname: nickname, text: body)
             if let previous = reportStability[key] {
                 // OCR text may grow while Vision finishes reading the same line.
                 // Keep the longest prefix-compatible version instead of resetting
@@ -426,6 +449,16 @@ final class SampleHandler: RPBroadcastSampleHandler {
             let nickname = report["nickname"] as? String ?? ""
             let body = report["text"] as? String ?? ""
             let hash = reportHash(id: id, nickname: nickname, text: body)
+            let answeredPrefixMatch = queue.contains { item in
+                guard (item["status"] as? String) == "answered",
+                      (item["id"] as? String) == id,
+                      (item["nickname"] as? String ?? "").caseInsensitiveCompare(nickname) == .orderedSame else {
+                    return false
+                }
+                let previousBody = (item["text"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                return body == previousBody || body.hasPrefix(previousBody) || previousBody.hasPrefix(body)
+            }
+            guard !answeredPrefixMatch else { continue }
             // If an earlier OCR frame slipped through with a shorter prefix,
             // upgrade that same player's queued report instead of creating a
             // second, truncated ticket.
@@ -442,9 +475,8 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 queueChanged = true
                 continue
             }
-            let identity = reportIdentity(id: id, nickname: nickname)
             guard !handled.contains(where: {
-                ($0["identity"] as? String) == identity || ($0["hash"] as? String) == hash
+                ($0["hash"] as? String) == hash
             }), knownHashes.insert(hash).inserted else { continue }
             var item = report
             item["status"] = "unanswered"
@@ -460,14 +492,20 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 if (leftSkipped > 0) != (rightSkipped > 0) { return leftSkipped == 0 }
                 return ($0["createdAt"] as? Double ?? 0) < ($1["createdAt"] as? Double ?? 0)
             }
-            let activeQueue = queue.filter { ($0["status"] as? String ?? "unanswered") == "unanswered" }
+            let activeQueue = queue.filter {
+                ($0["status"] as? String ?? "unanswered") == "unanswered" &&
+                    ($0["skippedAt"] as? Double ?? 0) <= 0
+            }
             if let active = activeQueue.first,
                let data = try? JSONSerialization.data(withJSONObject: active),
                let json = String(data: data, encoding: .utf8) {
                 defaults.set(json, forKey: "gtiTrackerActiveReport")
                 defaults.set(json, forKey: "trackerReport")
-                defaults.set(capturedAt, forKey: "gtiTrackerActiveReportUpdatedAt")
+            } else {
+                defaults.set("", forKey: "gtiTrackerActiveReport")
+                defaults.set("", forKey: "trackerReport")
             }
+            defaults.set(capturedAt, forKey: "gtiTrackerActiveReportUpdatedAt")
             defaults.set(queue, forKey: "gtiTrackerNativeQueue")
             // Bump the same App Group version used by commands and Level only
             // when a report is actually added or its OCR text is upgraded.
@@ -495,18 +533,6 @@ final class SampleHandler: RPBroadcastSampleHandler {
             }
         }
         defaults.set(recent, forKey: "gtiTrackerNotifiedReports")
-    }
-
-    private func reportIdentity(id: String, nickname: String) -> String {
-        func normalize(_ value: String) -> String {
-            let compatible = value.precomposedStringWithCompatibilityMapping
-                .lowercased()
-                .replacingOccurrences(of: "ё", with: "е")
-            let pattern = "[^\\p{L}\\p{N}_]+"
-            let cleaned = compatible.replacingOccurrences(of: pattern, with: " ", options: .regularExpression)
-            return cleaned.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
-        }
-        return "\(id.trimmingCharacters(in: .whitespacesAndNewlines))|\(normalize(nickname))"
     }
 
     private func reportHash(id: String, nickname: String, text: String) -> String {

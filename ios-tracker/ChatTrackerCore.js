@@ -6,15 +6,15 @@
 
 function parseReportTexts(text) {
   const source = String(text || "");
-  const legacy = source.match(/\[\s*🟢?\s*вы не ответили на репорт\s*\]\s*[:：-]\s*\[\s*([\p{L}\p{N}_.-]{1,32})\s*\]\s*\[\s*(\d{1,12})\s*\]\s*[:：-]\s*\[\s*([^\]]{1,500})\s*\]/iu);
-  if (legacy) {
-    const report = { nickname: legacy[1].trim(), id: legacy[2], text: legacy[3].trim() };
-    return Number(report.id) > 0 && report.text ? [report] : [];
-  }
   const lines = source.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
-  const fullLine = /^([\p{L}\p{N}_.-]{1,32})\s*\[\s*(\d{1,12})\s*\]\s*[:：;]\s*(.{1,500})$/u;
+  const legacyPattern = /\[\s*🟢?\s*вы не ответили на репорт\s*\]\s*[:：-]\s*\[\s*([\p{L}\p{N}_.-]{1,32})\s*\]\s*\[\s*(\d{1,12})\s*\]\s*[:：-]\s*\[\s*([^\]]+)\s*\]/giu;
+  const fullLine = /^([\p{L}\p{N}_.-]{1,32})\s*\[\s*(\d{1,12})\s*\]\s*[:：;]\s*(.+)$/u;
   const headerOnly = /^([\p{L}\p{N}_.-]{1,32})\s*\[\s*(\d{1,12})\s*\]\s*[:：;]?$/u;
   const found = [];
+  for (const match of source.matchAll(legacyPattern)) {
+    const report = { nickname: match[1].trim(), id: match[2], text: match[3].trim() };
+    if (Number(report.id) > 0 && report.text) found.push(report);
+  }
   for (let index = 0; index < lines.length; index += 1) {
     const match = lines[index].match(fullLine);
     let nickname, id, body;
@@ -28,13 +28,23 @@ function parseReportTexts(text) {
       body = next;
       index += 1;
     }
-    body = String(body || "").trim();
+    const continuation = [];
+    while (index + 1 < lines.length && !fullLine.test(lines[index + 1]) &&
+           !headerOnly.test(lines[index + 1]) &&
+           !/\[\s*🟢?\s*вы не ответили на репорт\s*\]/iu.test(lines[index + 1])) {
+      continuation.push(lines[index + 1]);
+      index += 1;
+    }
+    body = [String(body || "").trim(), ...continuation].filter(Boolean).join("\n");
     if (!/^\d{1,12}$/.test(id) || Number(id) <= 0 || !body) continue;
-    const report = { nickname: nickname.trim(), id, text: body };
-    const fingerprint = [report.id, report.nickname.toLocaleLowerCase(), report.text.toLocaleLowerCase()].join("|");
-    if (!found.some(item => item.fingerprint === fingerprint)) found.push({ ...report, fingerprint });
+    found.push({ nickname: nickname.trim(), id, text: body });
   }
-  return found.map(({ fingerprint, ...report }) => report);
+  const unique = new Map();
+  for (const report of found) {
+    const key = reportFingerprint(report);
+    if (!unique.has(key)) unique.set(key, report);
+  }
+  return [...unique.values()];
 }
 
 function parseReportText(text) {
@@ -78,7 +88,10 @@ function createReportQueue(reports = []) {
   for (const report of reports) {
     if (!report || !report.id || !report.nickname || !report.text) continue;
     const key = reportFingerprint(report);
-    if (!unique.has(key)) unique.set(key, { ...report, status: report.status || "unanswered" });
+    const current = unique.get(key);
+    if (!current || (current.status !== "answered" && report.status === "answered")) {
+      unique.set(key, { ...report, status: report.status || "unanswered" });
+    }
   }
   return [...unique.values()].sort((a, b) => Number(Boolean(a.skippedAt)) - Number(Boolean(b.skippedAt)) || Number(a.createdAt) - Number(b.createdAt));
 }
@@ -104,7 +117,9 @@ function enqueueReport(queue, report) {
 }
 
 function currentUnanswered(queue) {
-  return createReportQueue(queue).find(report => report.status === "unanswered") || null;
+  return createReportQueue(queue).find(report =>
+    report.status === "unanswered" && !Number(report.skippedAt)
+  ) || null;
 }
 
 // ❌ only moves the visible cursor. The report remains unanswered and is not deleted.

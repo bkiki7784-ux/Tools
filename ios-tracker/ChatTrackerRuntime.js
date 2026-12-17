@@ -7,10 +7,11 @@
   const DEFAULTS = {
     enabled:false, paused:false, sensitivity:"high", adminNick:"",
     sound:true, startedAt:0, elapsedMs:0, queue:[], daily:null, history:[],
-    lastEventId:"", lastAllDoneAt:0, lastCheckAt:0, nativeStatus:"waiting", connectionIssue:false, issueAcknowledged:false, hadBroadcast:false, lastWarningAt:0
+    lastEventId:"", lastAllDoneAt:0, lastCheckAt:0, nativeStatus:"waiting", trackerSyncVersion:"", keyboardTrackerAckVersion:"",
+    keyboardTrackerLastReadAt:0, keyboardTrackerLastReadReportID:"", connectionIssue:false, issueAcknowledged:false, hadBroadcast:false, lastWarningAt:0
   };
   let state = load();
-  state.queue=Core.createReportQueue(Array.isArray(state.queue)?state.queue:[]).filter(item=>item.status==="unanswered");
+  state.queue=Core.createReportQueue(Array.isArray(state.queue)?state.queue:[]);
   state.history=Array.isArray(state.history)?state.history:[];
   let pollBusy = false;
   let lastNativeErrorToast = "";
@@ -22,6 +23,12 @@
   function save() { try { localStorage.setItem(STORE, JSON.stringify(state)); } catch (_) {} }
   function plugin() { return window.Capacitor?.Plugins?.SharedCommands || null; }
   function dayNow() { return Core.localDayKey(Date.now()); }
+  function sameReportVersion(left,right) {
+    if(String(left?.id||"")!==String(right?.id||"") ||
+       Core.normalizeText(left?.nickname)!==Core.normalizeText(right?.nickname)) return false;
+    const a=Core.normalizeText(left?.text), b=Core.normalizeText(right?.text);
+    return Boolean(a&&b&&(a===b||a.startsWith(b)||b.startsWith(a)));
+  }
   function ensureDay() {
     if (!state.daily || state.daily.date !== dayNow()) {
       state.daily = Core.createDailyStats(Date.now());
@@ -102,7 +109,7 @@
     if(!result.confirmed) return false;
     const responseMs=Math.max(0,(Number(result.report.answeredAt)-Number(result.report.createdAt))*1000);
     const handledHash=Core.reportHash(result.report);
-    state.queue=result.queue.filter(item=>item.status==="unanswered");
+    state.queue=result.queue;
     plugin()?.markTrackerReportHandled?.({fingerprint:handledHash}).catch(()=>{});
     ensureDay();
     state.daily=Core.updateDailyStats(state.daily,"answered",Date.now(),{responseMs});
@@ -121,9 +128,15 @@
     try {
       const data=await p.getBroadcastStatus();
       const previousStatus=state.nativeStatus;
+      const previousTrackerDelivery=[state.trackerSyncVersion,state.keyboardTrackerAckVersion,state.keyboardTrackerLastReadAt,state.keyboardTrackerLastReadReportID].join("|");
       state.nativeStatus=String(data?.status||"waiting");
+      state.trackerSyncVersion=String(data?.trackerSyncVersion||"");
+      state.keyboardTrackerAckVersion=String(data?.keyboardTrackerAckVersion||"");
+      state.keyboardTrackerLastReadAt=Number(data?.keyboardTrackerLastReadAt)||0;
+      state.keyboardTrackerLastReadReportID=String(data?.keyboardTrackerLastReadReportID||"");
       const nativeTrackerLive=state.nativeStatus==="broadcasting" && data?.trackerEnabled===true;
       let trackerStateChanged=false;
+      if(previousTrackerDelivery!==[state.trackerSyncVersion,state.keyboardTrackerAckVersion,state.keyboardTrackerLastReadAt,state.keyboardTrackerLastReadReportID].join("|")) trackerStateChanged=true;
       if(nativeTrackerLive) {
         if(!state.enabled || state.paused) {
           state.enabled=true;
@@ -148,31 +161,47 @@
       if(Array.isArray(data?.queue)) {
         const nativeQueue=data.queue.filter(item=>item);
         let queueChanged=false;
-        const nativeAnswered=new Set(nativeQueue.filter(item=>item.status==="answered").map(item=>Core.reportFingerprint(item)));
-        if(nativeAnswered.size) {
-          const newlyAnswered=state.queue.filter(item=>item.status==="unanswered"&&nativeAnswered.has(Core.reportFingerprint(item)));
+        const nativeAnswered=nativeQueue.filter(item=>item.status==="answered");
+        if(nativeAnswered.length) {
+          const newlyAnswered=state.queue.filter(item=>item.status==="unanswered"&&nativeAnswered.some(nativeItem=>sameReportVersion(item,nativeItem)));
           for(const item of newlyAnswered) {
-            const answeredAt=Date.now();
+            const nativeItem=nativeAnswered.find(candidate=>sameReportVersion(item,candidate));
+            const answeredAt=(Number(nativeItem?.answeredAt)||Date.now()/1000)*1000;
             const responseMs=Math.max(0,(answeredAt/1000-(Number(item.createdAt)||answeredAt/1000))*1000);
             state.daily=Core.updateDailyStats(state.daily,"answered",answeredAt,{responseMs});
           }
           if(newlyAnswered.length) {
-            state.queue=state.queue.filter(item=>!nativeAnswered.has(Core.reportFingerprint(item)));
+            state.queue=state.queue.map(item=>nativeAnswered.some(nativeItem=>sameReportVersion(item,nativeItem))
+              ? {...item,status:"answered",answeredAt:Number(nativeAnswered.find(nativeItem=>sameReportVersion(item,nativeItem))?.answeredAt)||Date.now()/1000}
+              : item);
             queueChanged=true;
           }
         }
-        const before=new Set(state.queue.map(item=>Core.reportFingerprint(item)));
-        for(const item of nativeQueue.filter(item=>item.status!=="answered")) {
-          const fingerprint=item?Core.reportFingerprint(item):"";
-          if(item && !before.has(fingerprint)) {
-            before.add(fingerprint);
+        for(const item of nativeQueue) {
+          if(!item) continue;
+          const matchingIndex=state.queue.findIndex(localItem=>sameReportVersion(localItem,item));
+          if(matchingIndex<0) {
             state.queue=Core.createReportQueue([...state.queue,item]);
             queueChanged=true;
-            ensureDay(); state.daily=Core.updateDailyStats(state.daily,"detected",Date.now());
+            if(item.status!=="answered") {
+              ensureDay(); state.daily=Core.updateDailyStats(state.daily,"detected",Date.now());
+            }
+          } else {
+            const existing=state.queue[matchingIndex];
+            const merged={...existing,...item};
+            if(String(existing.text||"").length>String(item.text||"").length) merged.text=existing.text;
+            if(existing.status==="answered"||item.status==="answered") merged.status="answered";
+            if(existing.skippedAt||item.skippedAt) merged.skippedAt=Math.max(Number(existing.skippedAt)||0,Number(item.skippedAt)||0);
+            merged.createdAt=Math.min(Number(existing.createdAt)||Infinity,Number(item.createdAt)||Infinity);
+            if(!Number.isFinite(merged.createdAt)) delete merged.createdAt;
+            if(JSON.stringify(existing)!==JSON.stringify(merged)) {
+              state.queue[matchingIndex]=merged;
+              queueChanged=true;
+            }
           }
         }
         if(queueChanged) {
-          refreshHistory(); persistQueue(); renderAll();
+          refreshHistory(); save(); renderAll();
         }
       }
       if(data?.status==="error") {
@@ -290,6 +319,7 @@
     const timer=[Math.floor(elapsed/3600),Math.floor(elapsed%3600/60),elapsed%60].map(x=>String(x).padStart(2,"0")).join(":");
     root.innerHTML='<div class="gti-tracker-head"><b>🔵 CHAT TRACKER</b><span>'+(state.enabled?(state.paused||state.nativeStatus==="paused"?"⏸ ПАУЗА":(state.nativeStatus==="broadcasting"?"● АКТИВЕН":"◌ ОЖИДАНИЕ ТРАНСЛЯЦИИ")):"○ ОСТАНОВЛЕН")+'</span></div>'+
       '<div class="gti-tracker-status">'+(state.enabled&&!state.paused&&state.nativeStatus==="broadcasting"?"Распознавание активно":state.paused?"Отслеживание приостановлено":state.nativeStatus==="paused"?"Трансляция приостановлена в iOS":state.enabled?"Ожидание трансляции экрана":"Ожидание запуска")+' <strong>'+timer+'</strong></div>'+
+      (state.trackerSyncVersion?'<div class="gti-tracker-status">'+(state.trackerSyncVersion===state.keyboardTrackerAckVersion?"✓ Клавиатура подтвердила получение репорта":"Ожидается подтверждение клавиатуры")+(state.keyboardTrackerLastReadReportID?' · ID '+esc(state.keyboardTrackerLastReadReportID):"")+'</div>':'')+
       (state.connectionIssue?'<div class="gti-tracker-error"><b>⚠️ Chat Tracker потерял трансляцию</b><span>Проверь системную трансляцию экрана. Распознавание временно не работает.</span><div class="gti-tracker-controls"><button data-action="ack">Понятно</button><button data-action="restart">Перезапустить Tracker</button></div></div>':'')+
       '<div class="gti-tracker-empty">Репорты отображаются только на клавиатуре GTIphoneXTools.</div>'+
       '<div class="gti-tracker-stats"><div><b>'+total+'</b><small>Обнаружено сегодня</small></div><div><b>'+answered+'</b><small>Успешно обработано</small></div><div><b>'+pendingCount()+'</b><small>Не обработано</small></div></div>'+
