@@ -320,6 +320,7 @@ public class SharedCommandsPlugin: CAPPlugin, CAPBridgedPlugin {
                 "keyboardTrackerAckVersion": "",
                 "keyboardTrackerLastReadAt": 0,
                 "keyboardTrackerLastReadReportID": "",
+                "performanceEvents": [],
                 "events": []
             ])
             return
@@ -343,6 +344,7 @@ public class SharedCommandsPlugin: CAPPlugin, CAPBridgedPlugin {
             "keyboardTrackerAckVersion": defaults.string(forKey: "keyboardTrackerAckVersion") ?? "",
             "keyboardTrackerLastReadAt": defaults.double(forKey: "keyboardTrackerLastReadAt"),
             "keyboardTrackerLastReadReportID": defaults.string(forKey: "keyboardTrackerLastReadReportID") ?? "",
+            "performanceEvents": defaults.array(forKey: "gtiTrackerPerformanceEvents") as? [[String: Any]] ?? [],
             "videoRecordingEnabled": defaults.bool(forKey: "gtiVideoRecordingEnabled"),
             "recordingStatus": defaults.string(forKey: "gtiRecordingStatus") ?? "waiting",
             "recordingLastError": defaults.string(forKey: "gtiRecordingLastError") ?? "",

@@ -222,6 +222,25 @@ const badOCR = core.classifyOCRConfidence({
 }, "maximum");
 assert.equal(badOCR.accepted, false);
 
+assert.deepEqual(
+  core.trackerPerformanceMetrics({
+    timing: {
+      replayKitReceivedAtMs: 1000, ocrStartedAtMs: 1002, ocrCompletedAtMs: 1032,
+      parserStartedAtMs: 1033, parserCompletedAtMs: 1035, firstSeenAtMs: 1000,
+      queuedAtMs: 1600, appGroupWriteDurationMs: 1.5, appGroupCommittedAtMs: 1602,
+      keyboardReceivedAtMs: 1640, keyboardDisplayedAtMs: 1648
+    }
+  }),
+  {
+    frameToOCRMs: 2, ocrMs: 30, ocrToParserMs: 1, parserMs: 2,
+    stabilityMs: 600, parserToQueueMs: 565, appGroupWriteMs: 1.5,
+    appGroupToKeyboardMs: 38, keyboardDisplayMs: 8, endToEndMs: 648
+  },
+  "pipeline metrics must report measured stage deltas in milliseconds"
+);
+assert.equal(core.trackerPerformanceMetrics({ timing: {} }).endToEndMs, null,
+  "performance reporting must not invent measurements for stages without timestamps");
+
 let stats = core.createDailyStats(new Date(2026, 11, 16, 10).getTime());
 stats = core.updateDailyStats(stats, "detected", new Date(2026, 11, 16, 10).getTime());
 assert.equal(stats.detected, 1);

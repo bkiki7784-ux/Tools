@@ -214,12 +214,16 @@ final class KeyboardViewController: UIInputViewController {
             )
 
             let reportChanged = report != self.lastTrackerReport
+            var reportForPerformance: [String: Any]?
 
             if reportChanged {
                 self.lastTrackerReport = report
                 self.trackerReport = self.decodeTrackerReport(report)
-                if self.trackerReport != nil {
+                if var decodedReport = self.trackerReport {
                     self.selectedCategory = "tracker"
+                    decodedReport["keyboardReceivedAtMs"] = Date().timeIntervalSince1970 * 1000
+                    self.trackerReport = decodedReport
+                    reportForPerformance = decodedReport
                 }
             }
 
@@ -261,7 +265,18 @@ final class KeyboardViewController: UIInputViewController {
             }
 
             if commandsChanged || heightChanged || reportChanged || adminLevelChanged {
+                if let reportForPerformance {
+                    CATransaction.begin()
+                    CATransaction.setCompletionBlock { [weak self] in
+                        guard let self else { return }
+                        self.recordTrackerPerformanceDisplay(reportForPerformance, defaults: defaults)
+                    }
+                }
                 self.buildKeyboard()
+                if reportForPerformance != nil {
+                    self.view.layoutIfNeeded()
+                    CATransaction.commit()
+                }
             }
         }
         // Common run-loop mode keeps synchronization active while the user
@@ -303,6 +318,41 @@ final class KeyboardViewController: UIInputViewController {
             return active
         }
         return defaults.string(forKey: "trackerReport") ?? ""
+    }
+
+    private func recordTrackerPerformanceDisplay(_ report: [String: Any], defaults: UserDefaults) {
+        guard let performanceID = report["performanceID"] as? String,
+              var timing = report["timing"] as? [String: Double],
+              let keyboardReceivedAtMs = report["keyboardReceivedAtMs"] as? Double else { return }
+        timing["keyboardReceivedAtMs"] = keyboardReceivedAtMs
+        timing["keyboardDisplayedAtMs"] = Date().timeIntervalSince1970 * 1000
+        var events = defaults.array(forKey: "gtiTrackerPerformanceEvents") as? [[String: Any]] ?? []
+        let index = events.firstIndex(where: {
+            ($0["performanceID"] as? String) == performanceID
+        })
+        if let index,
+           let persistedTiming = events[index]["timing"] as? [String: Double] {
+            timing.merge(persistedTiming) { current, persisted in
+                current == 0 ? persisted : current
+            }
+        }
+        var event: [String: Any] = [
+            "performanceID": performanceID,
+            "id": report["id"] as? String ?? "",
+            "nickname": report["nickname"] as? String ?? "",
+            "createdAt": report["createdAt"] as? Double ?? 0,
+            "timing": timing
+        ]
+        if let index {
+            var mergedTiming = events[index]["timing"] as? [String: Double] ?? [:]
+            mergedTiming.merge(timing) { _, new in new }
+            event["timing"] = mergedTiming
+            events[index] = event
+        } else {
+            events.append(event)
+        }
+        defaults.set(Array(events.suffix(20)), forKey: "gtiTrackerPerformanceEvents")
+        defaults.synchronize()
     }
 
     private func updateVideoRecordingUI(enabled: Bool, live: Bool) {
@@ -538,7 +588,11 @@ final class KeyboardViewController: UIInputViewController {
 
         // Never render placeholder reports such as "Игрок / 0".
         // A report is actionable only when all three OCR fields are valid.
-        return ["id": String(numericID), "nickname": nickname, "text": text]
+        var report: [String: Any] = ["id": String(numericID), "nickname": nickname, "text": text]
+        report["performanceID"] = object["performanceID"] as? String
+        report["createdAt"] = object["createdAt"] as? Double
+        report["timing"] = object["timing"] as? [String: Double]
+        return report
     }
 
     private func showKeyboardNotice(_ message: String) {

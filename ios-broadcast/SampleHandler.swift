@@ -11,7 +11,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     private var lastOCRAt: TimeInterval = 0
     private var lastRecognizedText = ""
     // Keep changing OCR fragments out of the queue until the complete body stabilizes.
-    private var reportStability: [String: (text: String, hits: Int, stableSince: TimeInterval)] = [:]
+    private var reportStability: [String: (text: String, hits: Int, stableSince: TimeInterval, firstSeenAtMs: Double)] = [:]
     private var frameCount = 0
     private var lastVideoFrameAt: TimeInterval = 0
     private var assetWriter: AVAssetWriter?
@@ -243,6 +243,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
         // OCR and local video saving are independent switches.
         guard defaults.bool(forKey: "gtiTrackerEnabled") else { return }
         let now = Date().timeIntervalSince1970
+        let frameReceivedAtMs = now * 1000
         guard now - lastOCRAt >= 0.30 else { return }
         lastOCRAt = now
         frameCount += 1
@@ -254,9 +255,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
         request.recognitionLevel = .accurate
         request.recognitionLanguages = ["ru-RU", "en-US"]
         request.usesLanguageCorrection = false
+        let ocrStartedAtMs = Date().timeIntervalSince1970 * 1000
+        let ocrStartedUptime = ProcessInfo.processInfo.systemUptime
         do {
             let handler = VNImageRequestHandler(cvPixelBuffer: pixelBuffer, orientation: .up, options: [:])
             try handler.perform([request])
+            let ocrCompletedAtMs = Date().timeIntervalSince1970 * 1000
+            let ocrDurationMs = (ProcessInfo.processInfo.systemUptime - ocrStartedUptime) * 1000
             let observations = (request.results ?? []).sorted {
                 $0.boundingBox.midY > $1.boundingBox.midY
             }
@@ -270,7 +275,19 @@ final class SampleHandler: RPBroadcastSampleHandler {
             defaults.set(text, forKey: "gtiBroadcastLatestOCRText")
             defaults.set(averageConfidence, forKey: "gtiBroadcastLatestOCRConfidence")
             defaults.set("", forKey: "gtiBroadcastLastError")
-            detectReports(in: text, defaults: defaults, capturedAt: now, confidence: averageConfidence, lineConfidences: lineConfidences)
+            detectReports(
+                in: text,
+                defaults: defaults,
+                capturedAt: now,
+                confidence: averageConfidence,
+                lineConfidences: lineConfidences,
+                stageTiming: [
+                    "replayKitReceivedAtMs": frameReceivedAtMs,
+                    "ocrStartedAtMs": ocrStartedAtMs,
+                    "ocrCompletedAtMs": ocrCompletedAtMs,
+                    "ocrDurationMs": ocrDurationMs
+                ]
+            )
             if !text.isEmpty && text != lastRecognizedText {
                 let latest = [[
                     "id": UUID().uuidString,
@@ -287,8 +304,17 @@ final class SampleHandler: RPBroadcastSampleHandler {
         }
     }
 
-    private func detectReports(in frameText: String, defaults: UserDefaults, capturedAt: TimeInterval, confidence: Double, lineConfidences: [Double]) {
+    private func detectReports(
+        in frameText: String,
+        defaults: UserDefaults,
+        capturedAt: TimeInterval,
+        confidence: Double,
+        lineConfidences: [Double],
+        stageTiming: [String: Double]
+    ) {
         guard defaults.bool(forKey: "gtiTrackerEnabled") else { return }
+        let parserStartedAtMs = Date().timeIntervalSince1970 * 1000
+        let parserStartedUptime = ProcessInfo.processInfo.systemUptime
         let sensitivity = defaults.string(forKey: "gtiTrackerSensitivity") ?? "high"
         let threshold: Double = sensitivity == "normal" ? 0.35 : (sensitivity == "maximum" ? 0.55 : 0.40)
         let rawLines = frameText.components(separatedBy: .newlines)
@@ -384,8 +410,18 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 "text": body,
                 "createdAt": capturedAt + Double(parsedReports.count) * 0.0001,
                 "frameOrder": parsedReports.count,
-                "confidence": entry.confidence
+                "confidence": entry.confidence,
+                "timing": stageTiming
             ])
+        }
+        let parserCompletedAtMs = Date().timeIntervalSince1970 * 1000
+        let parserDurationMs = (ProcessInfo.processInfo.systemUptime - parserStartedUptime) * 1000
+        for index in parsedReports.indices {
+            var timing = parsedReports[index]["timing"] as? [String: Double] ?? [:]
+            timing["parserStartedAtMs"] = parserStartedAtMs
+            timing["parserCompletedAtMs"] = parserCompletedAtMs
+            timing["parserDurationMs"] = parserDurationMs
+            parsedReports[index]["timing"] = timing
         }
 
         // Vision can expose a report line progressively (e.g. "пом" -> "помогите, нужна помощь").
@@ -417,17 +453,30 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 if body == previous.text || body.hasPrefix(previous.text) || previous.text.hasPrefix(body) {
                     let bestBody = body.count >= previous.text.count ? body : previous.text
                     let hits = previous.hits + 1
-                    reportStability[key] = (bestBody, hits, previous.stableSince)
+                    reportStability[key] = (bestBody, hits, previous.stableSince, previous.firstSeenAtMs)
                     if hits >= 3 && capturedAt - previous.stableSince >= 0.55 {
                         var stableReport = report
                         stableReport["text"] = bestBody
+                        var timing = stableReport["timing"] as? [String: Double] ?? [:]
+                        timing["firstSeenAtMs"] = previous.firstSeenAtMs
+                        stableReport["timing"] = timing
                         stableReports.append(stableReport)
                     }
                 } else {
-                    reportStability[key] = (body, 1, capturedAt)
+                    reportStability[key] = (
+                        body,
+                        1,
+                        capturedAt,
+                        stageTiming["replayKitReceivedAtMs"] ?? capturedAt * 1000
+                    )
                 }
             } else {
-                reportStability[key] = (body, 1, capturedAt)
+                reportStability[key] = (
+                    body,
+                    1,
+                    capturedAt,
+                    stageTiming["replayKitReceivedAtMs"] ?? capturedAt * 1000
+                )
             }
         }
         parsedReports = stableReports
@@ -444,7 +493,9 @@ final class SampleHandler: RPBroadcastSampleHandler {
             )
         })
         var newReports: [[String: Any]] = []
+        var performanceReports: [[String: Any]] = []
         var queueChanged = false
+        let queuedAtMs = Date().timeIntervalSince1970 * 1000
         for report in parsedReports {
             let id = report["id"] as? String ?? ""
             let nickname = report["nickname"] as? String ?? ""
@@ -472,8 +523,14 @@ final class SampleHandler: RPBroadcastSampleHandler {
             }) {
                 queue[existingIndex]["text"] = body
                 queue[existingIndex]["confidence"] = report["confidence"]
+                queue[existingIndex]["performanceID"] = queue[existingIndex]["performanceID"] as? String ?? UUID().uuidString
+                var timing = queue[existingIndex]["timing"] as? [String: Double] ?? [:]
+                timing.merge(report["timing"] as? [String: Double] ?? [:]) { _, new in new }
+                timing["queuedAtMs"] = queuedAtMs
+                queue[existingIndex]["timing"] = timing
                 knownHashes.insert(hash)
                 queueChanged = true
+                performanceReports.append(queue[existingIndex])
                 continue
             }
             guard !handled.contains(where: {
@@ -481,8 +538,13 @@ final class SampleHandler: RPBroadcastSampleHandler {
             }), knownHashes.insert(hash).inserted else { continue }
             var item = report
             item["status"] = "unanswered"
+            item["performanceID"] = UUID().uuidString
+            var timing = item["timing"] as? [String: Double] ?? [:]
+            timing["queuedAtMs"] = queuedAtMs
+            item["timing"] = timing
             queue.append(item)
             newReports.append(item)
+            performanceReports.append(item)
             queueChanged = true
         }
 
@@ -507,10 +569,42 @@ final class SampleHandler: RPBroadcastSampleHandler {
                 defaults.set("", forKey: "trackerReport")
             }
             defaults.set(capturedAt, forKey: "gtiTrackerActiveReportUpdatedAt")
+            let appGroupWriteStartedAtMs = Date().timeIntervalSince1970 * 1000
+            let appGroupWriteStartedUptime = ProcessInfo.processInfo.systemUptime
             defaults.set(queue, forKey: "gtiTrackerNativeQueue")
             // Bump the same App Group version used by commands and Level only
             // when a report is actually added or its OCR text is upgraded.
             defaults.set(UUID().uuidString, forKey: "trackerSyncVersion")
+            defaults.synchronize()
+            let appGroupCommittedAtMs = Date().timeIntervalSince1970 * 1000
+            let appGroupWriteDurationMs = (ProcessInfo.processInfo.systemUptime - appGroupWriteStartedUptime) * 1000
+            var performanceEvents = defaults.array(forKey: "gtiTrackerPerformanceEvents") as? [[String: Any]] ?? []
+            for report in performanceReports {
+                guard let performanceID = report["performanceID"] as? String else { continue }
+                var timing = report["timing"] as? [String: Double] ?? [:]
+                timing["appGroupWriteStartedAtMs"] = appGroupWriteStartedAtMs
+                timing["appGroupCommittedAtMs"] = appGroupCommittedAtMs
+                timing["appGroupWriteDurationMs"] = appGroupWriteDurationMs
+                var event: [String: Any] = [
+                    "performanceID": performanceID,
+                    "id": report["id"] as? String ?? "",
+                    "nickname": report["nickname"] as? String ?? "",
+                    "createdAt": report["createdAt"] as? Double ?? capturedAt,
+                    "timing": timing
+                ]
+                if let index = performanceEvents.firstIndex(where: {
+                    ($0["performanceID"] as? String) == performanceID
+                }) {
+                    let old = performanceEvents[index]
+                    var mergedTiming = old["timing"] as? [String: Double] ?? [:]
+                    mergedTiming.merge(timing) { _, new in new }
+                    event["timing"] = mergedTiming
+                    performanceEvents[index] = event
+                } else {
+                    performanceEvents.append(event)
+                }
+            }
+            defaults.set(Array(performanceEvents.suffix(20)), forKey: "gtiTrackerPerformanceEvents")
             defaults.synchronize()
         }
 

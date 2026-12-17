@@ -253,11 +253,37 @@ function classifyOCRConfidence(fields, sensitivity = "high") {
   return { accepted: valid && hasFields, threshold, reason: !hasFields ? "missing-fields" : valid ? "accepted" : "low-confidence" };
 }
 
+function trackerPerformanceMetrics(event) {
+  const timing = event?.timing || {};
+  const elapsed = (start, end) => {
+    const first = Number(timing[start]), last = Number(timing[end]);
+    return Number.isFinite(first) && Number.isFinite(last) && last >= first
+      ? Math.round((last - first) * 10) / 10
+      : null;
+  };
+  const duration = key => {
+    const value = Number(timing[key]);
+    return Number.isFinite(value) && value >= 0 ? Math.round(value * 10) / 10 : null;
+  };
+  return {
+    frameToOCRMs: elapsed("replayKitReceivedAtMs", "ocrStartedAtMs"),
+    ocrMs: elapsed("ocrStartedAtMs", "ocrCompletedAtMs"),
+    ocrToParserMs: elapsed("ocrCompletedAtMs", "parserStartedAtMs"),
+    parserMs: elapsed("parserStartedAtMs", "parserCompletedAtMs"),
+    stabilityMs: elapsed("firstSeenAtMs", "queuedAtMs"),
+    parserToQueueMs: elapsed("parserCompletedAtMs", "queuedAtMs"),
+    appGroupWriteMs: duration("appGroupWriteDurationMs"),
+    appGroupToKeyboardMs: elapsed("appGroupCommittedAtMs", "keyboardReceivedAtMs"),
+    keyboardDisplayMs: elapsed("keyboardReceivedAtMs", "keyboardDisplayedAtMs"),
+    endToEndMs: elapsed("firstSeenAtMs", "keyboardDisplayedAtMs")
+  };
+}
+
 if (typeof window !== "undefined") window.ChatTrackerCore = {
   parseReportText, parseReportTexts, normalizeText, normalizeNickname, reportIdentity, reportFingerprint, reportHash, createReportQueue, enqueueReport,
   currentUnanswered, skipVisibleReport, confirmReportAnswer,
   localDayKey, createDailyStats, updateDailyStats, upsertSevenDayHistory,
-  classifyOCRConfidence
+  classifyOCRConfidence, trackerPerformanceMetrics
 };
 
 if (typeof module !== "undefined" && module.exports) {
@@ -265,6 +291,6 @@ if (typeof module !== "undefined" && module.exports) {
     parseReportText, parseReportTexts, normalizeText, normalizeNickname, reportIdentity, reportFingerprint, reportHash, createReportQueue, enqueueReport,
     currentUnanswered, skipVisibleReport, confirmReportAnswer,
     localDayKey, createDailyStats, updateDailyStats, upsertSevenDayHistory,
-    classifyOCRConfidence
+    classifyOCRConfidence, trackerPerformanceMetrics
   };
 }

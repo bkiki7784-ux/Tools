@@ -34,8 +34,16 @@ assert.match(nativePlugin, /keyboardTrackerAckVersion/);
 assert.match(runtime, /keyboardTrackerAckVersion/);
 assert.match(runtime, /Клавиатура подтвердила получение репорта/);
 assert.match(keyboard, /trackerVersionBeforeRead == trackerVersion/);
-assert.match(keyboard, /if self\.trackerReport != nil \{\s*self\.selectedCategory = "tracker"\s*\}/,
+assert.match(keyboard, /if var decodedReport = self\.trackerReport \{\s*self\.selectedCategory = "tracker"/,
   "a newly received native report must open its keyboard tab without an app refresh");
+assert.match(broadcast, /ocrStartedAtMs/);
+assert.match(broadcast, /parserCompletedAtMs/);
+assert.match(broadcast, /appGroupWriteDurationMs/);
+assert.match(broadcast, /gtiTrackerPerformanceEvents/);
+assert.match(keyboard, /keyboardReceivedAtMs/);
+assert.match(keyboard, /keyboardDisplayedAtMs/);
+assert.match(nativePlugin, /"performanceEvents": defaults\.array/);
+assert.match(runtime, /Core\.trackerPerformanceMetrics/);
 assert.match(keyboard, /details\.numberOfLines = 0/);
 assert.match(keyboard, /return ""\s*\n\s*\}/);
 assert.match(keyboard, /"text": text/);
