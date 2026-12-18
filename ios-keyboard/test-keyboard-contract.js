@@ -4,6 +4,9 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 
 const source = fs.readFileSync("ios-keyboard/KeyboardViewController.swift", "utf8");
+const info = fs.readFileSync("ios-keyboard/Info.plist", "utf8");
+assert.match(info, /<key>IsASCIICapable<\/key>\s*<true\/>/, "the English letter and number keyboard must declare ASCII capability");
+assert.match(info, /<key>RequestsOpenAccess<\/key>\s*<true\/>/, "the keyboard must request its configured App Group access");
 
 assert.match(source, /private var keyActions: \[ObjectIdentifier: \(\) -> Void\]/);
 assert.match(source, /private func registerKeyAction\(_ action: @escaping \(\) -> Void, for button: UIButton\)/);
