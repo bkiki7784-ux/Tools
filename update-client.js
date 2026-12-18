@@ -89,14 +89,30 @@
     share.disabled = true;
     share.style.cssText = "padding:12px;border:1px solid #269ce9;border-radius:13px;background:#071a30;color:#d9f3ff;font-weight:750;opacity:.5";
     let selectedFile = null;
-    picker.addEventListener("change", () => {
+    picker.addEventListener("change", async () => {
       selectedFile = picker.files && picker.files[0] || null;
       const valid = selectedFile && selectedFile.name.toLowerCase().endsWith(".ipa") && selectedFile.size > 0;
-      selected.textContent = valid
-        ? "Выбран: " + selectedFile.name + " • " + (selectedFile.size / 1024 / 1024).toFixed(1) + " МБ. Подпись и совместимость проверит установщик."
-        : "Выберите корректный файл с расширением .ipa.";
-      share.disabled = !valid;
-      share.style.opacity = valid ? "1" : ".5";
+      share.disabled = true;
+      share.style.opacity = ".5";
+      if (!valid) {
+        selected.textContent = "Выберите корректный файл с расширением .ipa.";
+        return;
+      }
+      selected.textContent = "Проверяем контрольную сумму файла...";
+      try {
+        const actual = await sha256Hex(selectedFile);
+        if (!manifest.ipaSha256 || actual.toLowerCase() !== String(manifest.ipaSha256).toLowerCase()) {
+          selected.textContent = "Файл не совпадает с опубликованной IPA. Не устанавливайте его.";
+          selectedFile = null;
+          return;
+        }
+        selected.textContent = "Контрольная сумма совпадает. Выбран: " + selectedFile.name + " • " + (selectedFile.size / 1024 / 1024).toFixed(1) + " МБ. Подпись проверит установщик.";
+        share.disabled = false;
+        share.style.opacity = "1";
+      } catch (error) {
+        selected.textContent = "Не удалось проверить файл: " + (error.message || error);
+        selectedFile = null;
+      }
     });
     share.addEventListener("click", async () => {
       if (!selectedFile) return;
@@ -131,6 +147,12 @@
     document.body.appendChild(overlay);
   }
 
+  async function sha256Hex(fileOrBlob) {
+    if (!window.crypto || !window.crypto.subtle) throw new Error("Проверка SHA-256 недоступна в этом WebView.");
+    const digest = await window.crypto.subtle.digest("SHA-256", await fileOrBlob.arrayBuffer());
+    return Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+  }
+
   async function downloadAndShare(manifest) {
     if (!manifest.ipaUrl) return;
     setProgress(0, "Подключение к GitHub...");
@@ -150,8 +172,14 @@
         else setProgress(Math.min(95, 5 + received / (1024 * 1024) * 4), "Загрузка IPA...");
       }
       const blob = new Blob(chunks, { type: "application/octet-stream" });
+      const actualHash = await sha256Hex(blob);
+      if (!manifest.ipaSha256 || actualHash.toLowerCase() !== String(manifest.ipaSha256).toLowerCase()) {
+        const mismatch = new Error("Контрольная сумма IPA не совпадает с манифестом.");
+        mismatch.code = "GTI_IPA_HASH_MISMATCH";
+        throw mismatch;
+      }
       const file = new File([blob], "GTIphoneXTools.ipa", { type: "application/octet-stream" });
-      setProgress(100, "Загрузка завершена. Передайте IPA в установщик.");
+      setProgress(100, "Загрузка и проверка завершены. Передайте IPA в установщик.");
       if (navigator.canShare && navigator.canShare({ files: [file] }) && navigator.share) {
         await navigator.share({ files: [file], title: "GTIphoneXTools IPA" });
       } else {
@@ -163,6 +191,10 @@
         window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
       }
     } catch (error) {
+      if (error && error.code === "GTI_IPA_HASH_MISMATCH") {
+        setProgress(0, error.message);
+        return;
+      }
       setProgress(0, "Прямая загрузка недоступна. Открываем ссылку GitHub...");
       const link = document.createElement("a");
       link.href = manifest.ipaUrl;
