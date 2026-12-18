@@ -3,6 +3,9 @@ import UIKit
 import ReplayKit
 
 final class KeyboardViewController: UIInputViewController {
+    // Keep every button callback in one controller-owned registry. UIKit's
+    // target/action delivery is used instead of per-button UIAction closures.
+    private var keyActions: [ObjectIdentifier: () -> Void] = [:]
     // BariStore provisions App Groups with the Apple Team ID appended.
     // Resolve the installed identifier from this extension's signed bundle ID.
     private var appGroup: String {
@@ -555,6 +558,7 @@ final class KeyboardViewController: UIInputViewController {
     }
 
     private func buildKeyboard() {
+        keyActions.removeAll(keepingCapacity: true)
         mapCoordinateLabel = nil
         mapInsertButton = nil
 
@@ -1347,6 +1351,23 @@ final class KeyboardViewController: UIInputViewController {
         mapInsertButton?.alpha = 1
     }
 
+    private func registerKeyAction(_ action: @escaping () -> Void, for button: UIButton) {
+        keyActions[ObjectIdentifier(button)] = action
+        button.addTarget(
+            self,
+            action: #selector(handleRegisteredKeyAction(_:)),
+            for: .touchUpInside
+        )
+    }
+
+    @objc private func handleRegisteredKeyAction(_ sender: UIButton) {
+        guard let action = keyActions[ObjectIdentifier(sender)] else {
+            NSLog("GTKeyboard: missing action for %@", sender.currentTitle ?? "unknown")
+            return
+        }
+        action()
+    }
+
     private func makeTrackerKey(
         _ title: String,
         action: @escaping () -> Void
@@ -1392,10 +1413,7 @@ final class KeyboardViewController: UIInputViewController {
                 )
             }
         } else {
-            button.addAction(
-                UIAction { _ in action() },
-                for: .touchUpInside
-            )
+            registerKeyAction(action, for: button)
         }
 
         return button
@@ -1451,10 +1469,7 @@ final class KeyboardViewController: UIInputViewController {
                 )
             }
         } else {
-            button.addAction(
-                UIAction { _ in action() },
-                for: .touchUpInside
-            )
+            registerKeyAction(action, for: button)
         }
 
         return button
@@ -1658,7 +1673,7 @@ final class KeyboardViewController: UIInputViewController {
 
             default:
                 smartInput.append(
-                    isShifted ? key.lowercased() : key.uppercased()
+                    isShifted ? key.uppercased() : key.lowercased()
                 )
 
                 if isShifted {
