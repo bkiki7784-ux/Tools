@@ -12,9 +12,18 @@ assert.equal((source.match(/registerKeyAction\(action, for: button\)/g) || []).l
   "both keyboard button factories must use the shared target/action dispatcher");
 assert.doesNotMatch(source, /UIAction \{ _ in action\(\) \}/,
   "generic keyboard keys must not use the previous per-button UIAction route");
-assert.match(source, /textDocumentProxy\.insertText\(/,
-  "normal keys and commands must continue inserting text through UITextDocumentProxy");
-assert.match(source, /isShifted \? key\.uppercased\(\) : key\.lowercased\(\)/,
+assert.match(source, /keyActions\.removeAll\(keepingCapacity: true\)/,
+  "rebuilding the keyboard must discard callbacks for removed buttons");
+
+const inputHandler = source.match(/private func handle\(_ key: String\) \{([\s\S]*?)\n    \}\n\}/);
+assert.ok(inputHandler, "the keyboard input handler must exist");
+assert.match(inputHandler[1], /textDocumentProxy\.insertText\(/,
+  "normal keys must insert text through UITextDocumentProxy");
+assert.match(inputHandler[1], /textDocumentProxy\.deleteBackward\(\)/,
+  "backspace must use UITextDocumentProxy");
+
+const smartModeHandler = inputHandler[1].split("if smartMode {")[1]?.split("if activeQuickField")[0] || "";
+assert.match(smartModeHandler, /isShifted \? key\.uppercased\(\) : key\.lowercased\(\)/,
   "smart parameter entry must use the same shift/case behavior as normal typing");
 
 console.log("Keyboard input action contract passed.");
