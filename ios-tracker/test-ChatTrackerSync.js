@@ -23,6 +23,18 @@ for (const [name, source] of [
   assert.ok(source.includes(group), `${name} must use the shared App Group identifier`);
 }
 
+// Tracker action buttons must not synchronously replace their own view hierarchy.
+assert.match(keyboard, /private func rebuildKeyboardAfterTrackerAction\(\) \{\s*DispatchQueue\.main\.async \{ \[weak self\] in\s*self\?\.buildKeyboard\(\)\s*\}\s*\}/,
+  "Tracker keyboard rebuild must run after the current UIKit touch event");
+const answeredAction = keyboard.match(/private func markTrackerReportAnswered\(\) \{([\s\S]*?)\n    \}\n\n    \/\/ Let UIKit/s);
+const skippedAction = keyboard.match(/private func skipTrackerReport\(\) \{([\s\S]*?)\n    \}\n\n    private func decodeTrackerReport/s);
+assert.ok(answeredAction && answeredAction[1].includes("rebuildKeyboardAfterTrackerAction()"),
+  "marking a report answered must defer keyboard rebuilding");
+assert.ok(skippedAction && skippedAction[1].includes("rebuildKeyboardAfterTrackerAction()"),
+  "skipping a report must defer keyboard rebuilding");
+assert.doesNotMatch(answeredAction?.[1] || "", /buildKeyboard\(\)/);
+assert.doesNotMatch(skippedAction?.[1] || "", /buildKeyboard\(\)/);
+
 assert.match(keyboard, /gtiTrackerNativeQueue/);
 assert.match(keyboard, /keyboardTrackerAckVersion/);
 assert.match(keyboard, /trackerSyncVersion/);

@@ -537,7 +537,16 @@ final class KeyboardViewController: UIInputViewController {
         defaults.synchronize()
         lastTrackerReport = ""
         trackerReport = nil
-        buildKeyboard()
+        rebuildKeyboardAfterTrackerAction()
+    }
+
+    // Let UIKit finish delivering the current button touch before replacing
+    // the keyboard view hierarchy. Rebuilding synchronously from touchUpInside
+    // can interrupt the input view's touch sequence and leave keys unresponsive.
+    private func rebuildKeyboardAfterTrackerAction() {
+        DispatchQueue.main.async { [weak self] in
+            self?.buildKeyboard()
+        }
     }
 
     private func skipTrackerReport() {
@@ -564,7 +573,7 @@ final class KeyboardViewController: UIInputViewController {
         defaults.synchronize()
         lastTrackerReport = ""
         trackerReport = nil
-        buildKeyboard()
+        rebuildKeyboardAfterTrackerAction()
     }
 
     private func decodeTrackerReport(_ raw: String) -> [String: Any]? {

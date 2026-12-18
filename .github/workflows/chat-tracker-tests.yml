@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'ios-tracker/**'
+      - 'ios-keyboard/**'
       - 'ios-broadcast/**'
       - 'ios-native/**'
       - 'index.html'
