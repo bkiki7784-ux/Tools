@@ -216,7 +216,7 @@ jobs:
             releaseNotes: notes,
             publishedAt: new Date().toISOString()
           };
-          fs.writeFileSync("build/update-manifest.json", JSON.stringify(manifest, null, 2) + "\\n");
+          fs.writeFileSync("build/update-manifest.json", JSON.stringify(manifest, null, 2) + "\n");
           NODE
           gh release create "$TAG" build/GTIphoneXTools.ipa build/update-manifest.json \
             --title "GTiPhoneXTools build #${GITHUB_RUN_NUMBER}" \
