@@ -363,20 +363,29 @@ async function startUpdateBuild(interaction) {
   try {
     const releases = await githubRequest(`https://api.github.com/repos/${GITHUB_REPO}/releases?per_page=10`);
     const previous = (releases || []).find(item => !item.draft && !item.prerelease);
-    if (!previous?.tag_name) {
-      await interaction.editReply("Не найден предыдущий опубликованный релиз. Сначала нужно опубликовать базовую версию приложения.");
-      return;
+    let changedCommits = [];
+    let sourceSha = "";
+    if (previous?.tag_name) {
+      const compare = await githubRequest(
+        `https://api.github.com/repos/${GITHUB_REPO}/compare/${encodeURIComponent(previous.tag_name)}...main`
+      );
+      if (!compare?.commits?.length || compare.ahead_by === 0) {
+        await interaction.editReply(`Новых коммитов после ${previous.tag_name} не найдено. Сборка не запускалась.`);
+        return;
+      }
+      changedCommits = compare.commits;
+      sourceSha = compare.head_commit?.sha || "";
+    } else {
+      // First release in this repository: use recent main-branch commits as initial release notes.
+      changedCommits = await githubRequest(`https://api.github.com/repos/${GITHUB_REPO}/commits?sha=main&per_page=20`);
+      sourceSha = changedCommits?.[0]?.sha || "";
+      if (!changedCommits?.length) {
+        await interaction.editReply("Не удалось получить коммиты main для первого выпуска.");
+        return;
+      }
     }
 
-    const compare = await githubRequest(
-      `https://api.github.com/repos/${GITHUB_REPO}/compare/${encodeURIComponent(previous.tag_name)}...main`
-    );
-    if (!compare?.commits?.length || compare.ahead_by === 0) {
-      await interaction.editReply(`Новых коммитов после ${previous.tag_name} не найдено. Сборка не запускалась.`);
-      return;
-    }
-
-    const changelog = changelogFromCommits(compare.commits);
+    const changelog = changelogFromCommits(changedCommits);
     await githubRequest(
       `https://api.github.com/repos/${GITHUB_REPO}/actions/workflows/build-ipa.yml/dispatches`,
       {
@@ -384,19 +393,19 @@ async function startUpdateBuild(interaction) {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           ref: "main",
-          inputs: { changelog, source_sha: compare.head?.sha || "" }
+          inputs: { changelog, source_sha: sourceSha }
         })
       }
     );
 
-    const shortSha = String(compare.head?.sha || "").slice(0, 7);
+    const shortSha = String(sourceSha || "").slice(0, 7);
     await interaction.editReply(
-      `🚀 **Сборка обновления запущена!**\\n\\n` +
-      `**Репозиторий:** ${GITHUB_REPO}\\n` +
-      `**Изменений-коммитов:** ${compare.commits.length}\\n` +
-      `**Последний commit:** ${shortSha}\\n\\n` +
-      `**Предварительный список изменений:**\\n${changelog}\\n\\n` +
-      `Бот передал список изменений в GitHub Actions. Новость будет подготовлена после успешной сборки и появления релиза. Коммиты описывают изменения кода; перед публикацией проверьте, что формулировки действительно отражают пользовательские функции.\\n` +
+      `🚀 **Сборка обновления запущена!**\n\n` +
+      `**Репозиторий:** ${GITHUB_REPO}\n` +
+      `**Изменений-коммитов:** ${changedCommits.length}\n` +
+      `**Последний commit:** ${shortSha}\n\n` +
+      `**Предварительный список изменений:**\n${changelog}\n\n` +
+      `Бот передал список изменений в GitHub Actions. Новость будет подготовлена после успешной сборки и появления релиза. Коммиты описывают изменения кода; перед публикацией проверьте, что формулировки действительно отражают пользовательские функции.\n` +
       `[Открыть GitHub Actions](https://github.com/${GITHUB_REPO}/actions/workflows/build-ipa.yml)`
     );
   } catch (error) {
