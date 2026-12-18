@@ -24,4 +24,6 @@ Keep `DISCORD_BOT_TOKEN`, `DISCORD_CLIENT_ID`, and `BOT_OWNER_ID` configured as 
 
 - Commit subjects are only a draft changelog. They do not prove that a user-facing feature was added; review the text before publication.
 - The IPA produced by this workflow is unsigned and must be signed for the target device before installation.
-- This first phase creates the release trigger and machine-readable manifest. The in-app automatic manifest polling, progress UI, file selection, and BariStore handoff are separate client-side work and are not enabled by this change.
+- The app now checks GitHub Releases automatically when opened and while it remains active, then shows an update panel when the published manifest has a higher build number. The panel displays release notes, downloads the IPA with a progress indicator when the iOS WebView permits streaming, accepts a manually selected IPA, and offers the documented a-Shell/BariStore handoff.
+- iOS may block cross-origin streaming or file sharing in some WebView configurations. The client includes a direct-download fallback; the BariStore handoff must still be tested on the actual iPhone with a-Shell and BariStore installed.
+- Web/command/quick-reply OTA replacement is not part of this phase; the manifest currently marks releases as requiring IPA.
