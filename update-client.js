@@ -74,7 +74,7 @@
     shell.type = "button";
     shell.style.cssText = "padding:13px;border:1px solid #269ce9;border-radius:13px;background:#071a30;color:#d9f3ff;font-weight:750";
     shell.addEventListener("click", () => {
-      if (manifest.ipaUrl) window.location.href = "ashell://baristore open ipa " + manifest.ipaUrl;
+      if (manifest.ipaUrl) window.location.href = "ashell://baristore%20open%20ipa%20" + encodeURIComponent(manifest.ipaUrl);
     });
     const pickerLabel = el("label", "Или выбрать уже скачанный IPA-файл");
     pickerLabel.style.cssText = "font-size:12px;color:#a9d8f4;margin-top:5px";
