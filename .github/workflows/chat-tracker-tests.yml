@@ -40,6 +40,9 @@ jobs:
       - name: Run tracker unit tests
         run: node ios-tracker/test-ChatTrackerCore.js
 
+      - name: Check keyboard input action contract
+        run: npm run test:keyboard-contract
+
       - name: Validate inline app JavaScript
         run: node scripts/check-inline-js.js
       - name: Validate iOS project script
