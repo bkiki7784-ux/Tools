@@ -97,7 +97,13 @@ jobs:
           mkdir -p www
           cp index.html www/index.html
           cp update-client.js www/update-client.js
-          node -e 'const fs=require("node:fs");const p="www/index.html";const s=fs.readFileSync(p,"utf8");if(!s.includes(\'data-gti-build="0"\'))throw new Error("Missing GTI build marker");fs.writeFileSync(p,s.replace(\'data-gti-build="0"\',\'data-gti-build="\'+process.env.GITHUB_RUN_NUMBER+\'"\'));'
+          node <<'NODE'
+          const fs = require("node:fs");
+          const path = "www/index.html";
+          const html = fs.readFileSync(path, "utf8");
+          if (!html.includes('data-gti-build="0"')) throw new Error("Missing GTI build marker");
+          fs.writeFileSync(path, html.replace('data-gti-build="0"', 'data-gti-build="' + process.env.GITHUB_RUN_NUMBER + '"'));
+          NODE
           cp chat-tracker.js www/chat-tracker.js
           cp chat-tracker.json www/chat-tracker.json
           mkdir -p www/ios-tracker
