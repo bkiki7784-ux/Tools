@@ -224,6 +224,7 @@ jobs:
             tag,
             commit: process.env.SOURCE_SHA || process.env.GITHUB_SHA,
             requiresIPA: true,
+            ipaSha256: require("node:crypto").createHash("sha256").update(fs.readFileSync("build/GTIphoneXTools.ipa")).digest("hex"),
             ipaUrl: `https://github.com/${repo}/releases/download/${tag}/GTIphoneXTools.ipa`,
             releaseUrl: `https://github.com/${repo}/releases/tag/${tag}`,
             releaseNotes: notes,
