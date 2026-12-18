@@ -29,6 +29,7 @@ on:
       - 'ios-native/**'
       - 'ios-broadcast/**'
       - 'scripts/**'
+      - 'bot/**'
   push:
     branches: [main]
     paths:
@@ -44,6 +45,7 @@ on:
       - 'ios-native/**'
       - 'ios-broadcast/**'
       - 'scripts/**'
+      - 'bot/**'
 
 permissions:
   contents: write
@@ -66,6 +68,9 @@ jobs:
 
       - name: Validate inline app JavaScript
         run: node scripts/check-inline-js.js
+
+      - name: Validate Discord bot JavaScript
+        run: node --check bot/index.js
 
       - name: Validate local iOS build script
         run: node --check scripts/build-ios.js
@@ -187,10 +192,10 @@ jobs:
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_NOTES: ${{ github.event.inputs.changelog || '' }}
+          SOURCE_SHA: ${{ github.event.inputs.source_sha || github.sha }}
         run: |
           TAG="build-${GITHUB_RUN_NUMBER}"
-          export RELEASE_NOTES="${{ github.event.inputs.changelog || '' }}"
-          export SOURCE_SHA="${{ github.event.inputs.source_sha || github.sha }}"
           if [ -z "$RELEASE_NOTES" ]; then
             RELEASE_NOTES="Сборка GTIphoneXTools #${GITHUB_RUN_NUMBER}. Подробный список изменений не был передан."
           fi
